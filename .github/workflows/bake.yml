@@ -126,8 +126,9 @@ jobs:
           xcrun simctl io "$UDID" screenshot build/video/page.png
           # A fresh simulator can take a minute after the install to start the widget extension for the first time.
           # Until then every island is empty, whatever the app does, so wait for its first answer.
+          # The simulator is new, so every answer in its log is about this install; a slow Mac needs minutes to get here.
           for try in $(seq 1 20); do
-            READY=$(xcrun simctl spawn "$UDID" log show --last 3m --style compact --predicate \
+            READY=$(xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate \
               'process == "chronod" AND eventMessage CONTAINS "croissantoven.island" AND eventMessage CONTAINS "getAllDescriptors` result"' \
               | grep -c 'getAllDescriptors' || true)
             echo "widget extension answers: $READY (try $try)"
