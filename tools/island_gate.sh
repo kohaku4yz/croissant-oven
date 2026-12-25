@@ -28,7 +28,19 @@ VARIANTS=${VARIANTS:-"legacy fixonly clip fixclip nofix noclip a default"}
 now() { "$PY" -c 'import time; print(time.time())'; }
 wait_until() { while [ "$(date +%s)" -lt "$1" ]; do sleep 0.2; done; }
 
-record() {  # variant surface
+MIN_BEFORE=4  # seconds a recording needs before the rollover, or there is nothing to judge "before" with
+record() {  # variant surface: a slow machine can start the recorder too late, so such a take is thrown away and repeated
+  local try rolled
+  for try in 1 2 3; do
+    take "$1" "$2"
+    rolled=$(cat "$OUT/$1-$2.roll")
+    "$PY" -c "import sys; sys.exit(float('$rolled') < $MIN_BEFORE)" && return
+    echo "take $try: the recorder started too late ($rolled s before the string grows, $MIN_BEFORE needed)"
+  done
+  echo "::warning::$1 $2: three takes started too late; the check below judges what is there"
+}
+
+take() {  # variant surface
   local v=$1 surface=$2 f="$OUT/$1-$2" T E args pid start rolled
   T=$(( $(date +%s) + 17 ))
   E=$((T - 600)); E=$((E - E % 2)); T=$((E + 600))   # an even origin; the string grows at T
