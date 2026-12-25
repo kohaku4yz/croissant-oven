@@ -44,7 +44,7 @@ struct PixelShape: Shape {
 }
 
 /// A claw turned up around the shoulder: two pixels thick, and a little longer the higher it goes.
-/// Adapted from crab-runway's turning claw (MIT, commit a2691b3; see NOTICE).
+/// Adapted from crab-runway's turning claw (MIT, commit a2691b3; see THIRD_PARTY_NOTICES.md).
 struct ClawShape: Shape {
     let angle: Double
 

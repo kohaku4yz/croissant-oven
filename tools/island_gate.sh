@@ -25,6 +25,7 @@ RESULTS="$OUT/results.txt"
 [ "$VERDICT_ONLY" = 1 ] || : > "$RESULTS"
 VARIANTS=${VARIANTS:-"legacy fixonly clip fixclip nofix noclip a default"}
 
+[ "$VERDICT_ONLY" = 1 ] || . "$(dirname "$0")/recorder.sh"
 now() { "$PY" -c 'import time; print(time.time())'; }
 wait_until() { while [ "$(date +%s)" -lt "$1" ]; do sleep 0.2; done; }
 
@@ -41,7 +42,7 @@ record() {  # variant surface: a slow machine can start the recorder too late, s
 }
 
 take() {  # variant surface
-  local v=$1 surface=$2 f="$OUT/$1-$2" T E args pid start rolled
+  local v=$1 surface=$2 f="$OUT/$1-$2" T E args start rolled
   T=$(( $(date +%s) + 17 ))
   E=$((T - 600)); E=$((E - E % 2)); T=$((E + 600))   # an even origin; the string grows at T
   args="-show waiting -still NO -clawdFresh YES -clawdOriginEpoch $E"
@@ -52,12 +53,10 @@ take() {  # variant surface
   sleep 3
   xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null
   sleep 1
-  xcrun simctl io "$UDID" recordVideo --codec h264 --force "$f.mp4" 2> "$f.log" &
-  pid=$!
-  for _ in $(seq 1 40); do grep -q 'Recording started' "$f.log" 2>/dev/null && break; sleep 0.25; done
+  start_recorder "$f.mp4" "$f.log"
   start=$(now)
   wait_until $((T + 9))
-  kill -INT "$pid"; wait "$pid" || true
+  stop_recorder
   rolled=$("$PY" -c "print(round($T - $start, 2))")
   echo "$rolled" > "$f.roll"
   xcrun simctl io "$UDID" screenshot "$f.png" > /dev/null 2>&1 || true

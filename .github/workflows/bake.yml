@@ -23,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash tools/island_gate_test.sh
+      - run: bash tools/recorder_test.sh
       - run: |
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install pillow numpy opencv-python-headless
@@ -118,6 +119,7 @@ jobs:
           xcrun simctl bootstatus "$UDID"
           xcrun simctl install "$UDID" build/dd/Build/Products/Release-iphonesimulator/ClawdIsland.app
           mkdir -p build/video
+          . tools/recorder.sh
           APP=io.github.kohaku4yz.croissantoven
           xcrun simctl launch "$UDID" $APP
           sleep 4
@@ -138,9 +140,9 @@ jobs:
             sleep 3
             xcrun simctl launch "$UDID" com.apple.Preferences
             sleep 2
-            xcrun simctl io "$UDID" recordVideo --codec h264 --force "build/video/$show.mp4" &
+            start_recorder "build/video/$show.mp4" "build/video/$show.log"
             sleep 4
-            kill -INT %%; wait %% || true
+            stop_recorder
             xcrun simctl io "$UDID" screenshot "build/video/$show.png"
           done
           xcrun simctl spawn "$UDID" log show --last 3m --style compact --predicate \

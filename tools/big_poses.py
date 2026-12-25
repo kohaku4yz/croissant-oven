@@ -5,7 +5,7 @@
 
 Clawd is built from parts, so a new action only moves parts and adds props. The part-based approach, the claw that
 turns as one block, the props in front of the body, the squash-and-stretch hop and the rain cloud are adapted from
-crab-runway (MIT, see NOTICE). An action is eight frames of 250 ms. One unit = one pixel of Shared/ClawdArt.swift.
+crab-runway (MIT, see THIRD_PARTY_NOTICES.md). An action is eight frames of 250 ms. One unit = one pixel of Shared/ClawdArt.swift.
 """
 import json
 import math
