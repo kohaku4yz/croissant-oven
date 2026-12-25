@@ -1,0 +1,5 @@
+build/
+*.xcodeproj/
+App/Info.plist
+Island/Info.plist
+__pycache__/

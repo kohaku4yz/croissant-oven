@@ -1,0 +1,199 @@
+name: Bake
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+    inputs:
+      control:
+        description: "also record the first, broken mask as a control"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/island_gate_test.sh
+      - run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install pillow numpy opencv-python-headless
+          /tmp/venv/bin/python tools/figure_check.py --self-test
+          /tmp/venv/bin/python tools/pose_check.py --self-test
+          /tmp/venv/bin/python tools/island_check.py --self-test  # includes a recording of an island that lost its figure: it must fail
+  build:
+    needs: checks
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Xcode version
+        run: |
+          test -d "$DEVELOPER_DIR" || { echo "::error::$DEVELOPER_DIR is missing; installed:"; ls /Applications | grep -i xcode; exit 1; }
+          xcodebuild -version
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build without signing
+        run: |
+          set -o pipefail
+          xcodebuild -project ClawdIsland.xcodeproj -scheme ClawdIsland -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build | tail -60
+      - name: Check the release build
+        run: |
+          APP=build/dd/Build/Products/Release-iphoneos/ClawdIsland.app
+          EXT="$APP/PlugIns/ClawdIslandWidget.appex"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$APP/Info.plist")" = true
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$EXT/Info.plist")" = com.apple.widgetkit-extension
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$APP/Info.plist")" = AppIcon
+          test -x "$APP/ClawdIsland"
+          test -x "$EXT/ClawdIslandWidget"
+          APPID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$EXT/Info.plist")" = "$APPID.island"
+          # The release carries only the shipped font, listed in UIAppFonts of its own Info.plist, and none of the test fonts.
+          for part in "$APP" "$EXT"; do
+            test -s "$part/ClawdBlinkA.ttf"; test -s "$part/Assets.car"
+            for f in ClawdBlinkLegacy ClawdBlink ClawdBlinkB; do test ! -e "$part/$f.ttf" || { echo "::error::$part carries the test font $f.ttf"; exit 1; }; done
+            test "$(/usr/libexec/PlistBuddy -c 'Print :UIAppFonts:0' "$part/Info.plist")" = ClawdBlinkA.ttf
+            ! /usr/libexec/PlistBuddy -c 'Print :UIAppFonts:1' "$part/Info.plist" > /dev/null 2>&1 || { echo "::error::$part lists more than one font in UIAppFonts"; exit 1; }
+            BIN="$part/$(basename "$part" | sed -E 's/\.(app|appex)$//')"
+            for text in ClawdBlinkLegacy clawdOriginEpoch; do  # literals of 16+ bytes (shorter Swift strings are not stored as text) that exist only in the variants build
+              ! strings "$BIN" | grep -q "$text" || { echo "::error::$BIN carries '$text': a variants build"; exit 1; }
+            done
+          done
+  simulator:
+    needs: checks
+    runs-on: macos-15
+    env:
+      CONTROL: ${{ inputs.control }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Xcode version
+        run: |
+          test -d "$DEVELOPER_DIR" || { echo "::error::$DEVELOPER_DIR is missing; installed:"; ls /Applications | grep -i xcode; exit 1; }
+          xcodebuild -version
+      - name: Start a simulated iPhone
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -E 'iPhone 1[5-7] Pro \(' | tail -1 | grep -oE '[0-9A-F-]{36}')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl list devices available | grep "$UDID"
+          xcrun simctl boot "$UDID"
+      - name: Build for the simulator
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          set -o pipefail
+          xcodebuild -project ClawdIsland.xcodeproj -scheme ClawdIsland -configuration Release \
+            -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath build/dd CODE_SIGN_IDENTITY=- \
+            EXCLUDED_SOURCE_FILE_NAMES= SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) CLAWD_VARIANTS' build | tail -40
+      - name: Check the fonts of the recording build
+        # The recording build (CLAWD_VARIANTS) also carries the test fonts; the shipped font is listed in UIAppFonts of both targets.
+        run: |
+          APP=build/dd/Build/Products/Release-iphonesimulator/ClawdIsland.app
+          for part in "$APP" "$APP/PlugIns/ClawdIslandWidget.appex"; do
+            for f in ClawdBlinkA ClawdBlinkLegacy ClawdBlink ClawdBlinkB; do
+              test -s "$part/$f.ttf" || { echo "::error::$part has no $f.ttf"; exit 1; }
+            done
+            /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$part/Info.plist" | grep -q "ClawdBlinkA.ttf" || { echo "::error::ClawdBlinkA.ttf is not in UIAppFonts of $part"; exit 1; }
+          done
+      - name: Python tools
+        run: |
+          python3 -m venv build/venv
+          build/venv/bin/pip install pillow numpy opencv-python-headless
+          build/venv/bin/python tools/island_check.py --self-test
+      - name: Record the app and the island
+        id: record
+        run: |
+          xcrun simctl bootstatus "$UDID"
+          xcrun simctl install "$UDID" build/dd/Build/Products/Release-iphonesimulator/ClawdIsland.app
+          mkdir -p build/video
+          APP=io.github.kohaku4yz.croissantoven
+          xcrun simctl launch "$UDID" $APP
+          sleep 4
+          xcrun simctl io "$UDID" screenshot build/video/page.png
+          # A fresh simulator can take a minute after the install to start the widget extension for the first time.
+          # Until then every island is empty, whatever the app does, so wait for its first answer.
+          for try in $(seq 1 20); do
+            READY=$(xcrun simctl spawn "$UDID" log show --last 3m --style compact --predicate \
+              'process == "chronod" AND eventMessage CONTAINS "croissantoven.island" AND eventMessage CONTAINS "getAllDescriptors` result"' \
+              | grep -c 'getAllDescriptors' || true)
+            echo "widget extension answers: $READY (try $try)"
+            [ "$READY" -gt 0 ] && break
+            sleep 4
+          done
+          test "$READY" -gt 0
+          for show in idle working waiting done sleeping offline limit; do
+            xcrun simctl launch --terminate-running-process "$UDID" $APP -show $show -still NO
+            sleep 3
+            xcrun simctl launch "$UDID" com.apple.Preferences
+            sleep 2
+            xcrun simctl io "$UDID" recordVideo --codec h264 --force "build/video/$show.mp4" &
+            sleep 4
+            kill -INT %%; wait %% || true
+            xcrun simctl io "$UDID" screenshot "build/video/$show.png"
+          done
+          xcrun simctl spawn "$UDID" log show --last 3m --style compact --predicate \
+            'process == "ClawdIslandWidget" OR process == "ClawdIsland" OR eventMessage CONTAINS[c] "croissantoven"' \
+            > build/video/log.txt || true
+          ls -la build/video
+          for show in idle working waiting done sleeping offline limit; do  # an empty recording has only a header
+            test "$(stat -f %z "build/video/$show.mp4")" -gt 5000
+            test "$(stat -f %z "build/video/$show.png")" -gt 50000
+          done
+          test "$(stat -f %z build/video/page.png)" -gt 50000
+      - name: Check that the figure is alive while the timer strings grow
+        # The mask texts are timers, and their strings grow: 9:59 -> 10:00 -> 1:00:00. For each mask candidate
+        # (legacy = the first version, wide, a, b) the island's page is shot about every 0.4 s around three
+        # rollovers; the big Clawd must show exactly one pose in every shot and more than one over the series.
+        # A probe page compares a live-updated view with a freshly drawn one. See tools/alive_check.sh.
+        if: ${{ !cancelled() && steps.record.outcome == 'success' }}
+        run: |
+          build/venv/bin/python tools/pose_check.py --self-test
+          export MODES="default"
+          UDID="$UDID" APP=io.github.kohaku4yz.croissantoven PY=build/venv/bin/python tools/alive_check.sh build/figure
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: figure-check
+          path: build/figure
+      - name: Check that Clawd is on the Dynamic Island
+        # The island is drawn by the widget extension; the checks of the app page prove nothing about it.
+        # First every status of the default mask, then every mask variant around the rollover. See tools/island_gate.sh.
+        if: ${{ !cancelled() && steps.record.outcome == 'success' }}
+        run: |
+          mkdir -p build/island
+          : > build/island/states.txt
+          bad=0
+          for show in idle working waiting done sleeping offline limit; do
+            build/venv/bin/python tools/island_check.py video --surface compact --status $show --label "state/$show" \
+              --sheet "build/island/sheet-state-$show.png" "build/video/$show.mp4" > "build/island/detail-state-$show.txt" || bad=1
+            grep '^RESULT' "build/island/detail-state-$show.txt" | tee -a build/island/states.txt
+          done
+          [ "$bad" = 0 ] || echo "::error::the island shows no Clawd, or not exactly one pose, in a status of the default mask (see states.txt)"
+          # The shipped mask is checked with zero tolerance. The known-bad control mask only when asked for.
+          if [ "$CONTROL" = true ]; then export VARIANTS="legacy default"; else export VARIANTS="default"; fi
+          UDID="$UDID" APP=io.github.kohaku4yz.croissantoven PY=build/venv/bin/python tools/island_gate.sh build/island || bad=1
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-video
+          path: build/video
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: island-gate
+          path: build/island
+          if-no-files-found: ignore

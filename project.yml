@@ -1,0 +1,62 @@
+name: ClawdIsland
+options:
+  bundleIdPrefix: io.github.kohaku4yz
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    GENERATE_INFOPLIST_FILE: NO
+    # A release carries only the shipped font (ClawdBlinkA). The recording build in CI passes EXCLUDED_SOURCE_FILE_NAMES= (empty)
+    # and SWIFT_ACTIVE_COMPILATION_CONDITIONS="$(inherited) CLAWD_VARIANTS" to get the test fonts and the variant masks.
+    EXCLUDED_SOURCE_FILE_NAMES: "ClawdBlinkLegacy.ttf ClawdBlink.ttf ClawdBlinkB.ttf"
+targets:
+  ClawdIsland:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources: [App, Shared]
+    dependencies:
+      - target: ClawdIslandWidget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.kohaku4yz.croissantoven
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Croissant Oven
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        NSSupportsLiveActivities: true
+        UIAppFonts: [ClawdBlinkA.ttf]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+  ClawdIslandWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources: [Island, Shared]
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.kohaku4yz.croissantoven.island
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""  # the extension has none; overrides the XcodeGen preset
+    info:
+      path: Island/Info.plist
+      properties:
+        CFBundleDisplayName: Croissant Oven
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIAppFonts: [ClawdBlinkA.ttf]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+schemes:
+  ClawdIsland:
+    build:
+      targets:
+        ClawdIsland: all
